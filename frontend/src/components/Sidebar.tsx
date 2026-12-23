@@ -29,11 +29,11 @@ export default function Sidebar({ onClose }: SidebarProps) {
     <aside className="flex h-full w-[220px] min-w-[220px] flex-col bg-[#071B3A] text-white">
       {/* BRAND */}
       <div className="flex h-16 shrink-0 items-center justify-between border-b border-white/10 px-4">
-        <img
-          src="/src/assets/ibridge-logo.png"
-          alt="iBRIDGE"
-          className="h-10 w-auto max-w-[165px] object-contain"
-        />
+<img
+  src={ibridgeLogo}
+  alt="iBRIDGE"
+  className="h-24 w-auto max-w-[180px] object-contain"
+/>
 
         {onClose && (
           <button
