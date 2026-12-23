@@ -5,7 +5,6 @@ import {
   FileSpreadsheet,
   FileCheck,
   AlertTriangle,
-  Ban,
   Download,
   Search,
   ChevronRight,
@@ -125,28 +124,6 @@ const processSteps = [
   { title: "Match Sales Register", detail: "Match records against SRV", done: completedProcedures.some((x) => x.procedure === stepProcedures[3] && x.status === "COMPLETED") },
   { title: "Generate Odoo Load File", detail: "Build final Odoo-ready output", done: completedProcedures.some((x) => x.procedure === stepProcedures[4] && x.status === "COMPLETED") || isProcessingComplete },
 ];
-
-const totalDocuments =
-  processingResults?.documentValidation.reduce(
-    (sum, row) => sum + Number(row.Documents || 0),
-    0
-  ) ?? 0;
-
-const readyDocuments =
-  processingResults?.documentValidation.find(
-    (row) => row.DocumentValidationStatus === "PASS - READY FOR ODOO"
-  );
-
-const blockedDocuments =
-  processingResults?.documentValidation.find(
-    (row) => row.DocumentValidationStatus === "FAIL - DOCUMENT HAS INVALID LINE"
-  );
-
-const excludedItemCount =
-  processingResults?.excludedItems.reduce(
-    (sum, row) => sum + Number(row.SalesRows || 0),
-    0
-  ) ?? 0;
 
 
   const handleFile = (file?: File) => {
