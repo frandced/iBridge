@@ -16,11 +16,9 @@ import {
   Search,
   ChevronDown,
   TrendingUp,
-  TrendingDown,
   Clock,
   CheckCircle2,
-  AlertCircle,
-  Menu,
+
 } from "lucide-react";
 
 const menuGroups = [

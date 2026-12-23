@@ -21,36 +21,6 @@ import {
 
 const API_URL = "http://localhost:3001/api/sales-register";
 
-const summaryCards = [
-  {
-    label: "Total Documents",
-    value: "—",
-    note: "Processed documents",
-    icon: FileSpreadsheet,
-    color: "purple",
-  },
-  {
-    label: "Ready for Odoo",
-    value: "—",
-    note: "Validated documents",
-    icon: FileCheck,
-    color: "green",
-  },
-  {
-    label: "Blocked Documents",
-    value: "—",
-    note: "Require correction",
-    icon: AlertTriangle,
-    color: "red",
-  },
-  {
-    label: "Excluded Items",
-    value: "—",
-    note: "Zero-value unmapped",
-    icon: Ban,
-    color: "amber",
-  },
-];
 
 interface DocumentFillDownSummary {
   documentHeadersFound: number;
@@ -178,12 +148,6 @@ const excludedItemCount =
     0
   ) ?? 0;
 
-const summaryValues = {
-  totalDocuments,
-  readyDocuments: Number(readyDocuments?.Documents || 0),
-  blockedDocuments: Number(blockedDocuments?.Documents || 0),
-  excludedItems: excludedItemCount,
-};
 
   const handleFile = (file?: File) => {
     if (!file) return;
