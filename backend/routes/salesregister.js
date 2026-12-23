@@ -521,6 +521,12 @@ const finalResult = await pool
 
 const resultSets = finalResult.recordsets || [];
 
+// Return every processed working-table row for review in STRIDE.
+// This includes rows that are not eligible for the final Odoo export.
+const workingSalesRegisterResult = await pool
+  .request()
+  .query("SELECT * FROM dbo.wrk_LHSalesRegister;");
+
 return res.json({
   success: true,
   message: "Sales Register processed successfully.",
@@ -546,6 +552,7 @@ return res.json({
     excludedItems: resultSets[2] || [],
     blockingLines: resultSets[3] || [],
     odooFile: resultSets[4] || [],
+    workingSalesRegister: workingSalesRegisterResult.recordset || [],
   },
 
   status: "PROCESSING_COMPLETED",

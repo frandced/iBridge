@@ -6,11 +6,12 @@ import {
   LayoutDashboard,
   ShoppingCart,
   Users,
+  Landmark,
+  ClipboardList,
   Truck,
   Map,
   Package,
   ArrowLeftRight,
-  BarChart3,
   Settings,
   Bell,
   Search,
@@ -21,32 +22,6 @@ import {
 
 } from "lucide-react";
 
-const menuGroups = [
-  {
-    title: "WORKSPACE",
-    items: [
-      { label: "Dashboard", icon: LayoutDashboard, active: true },
-      { label: "Sales Register", icon: ShoppingCart },
-      { label: "Customer Management", icon: Users },
-    ],
-  },
-  {
-    title: "DISTRIBUTION",
-    items: [
-      { label: "Fleet Management", icon: Truck },
-      { label: "Route Management", icon: Map },
-      { label: "Delivery Monitoring", icon: Package },
-    ],
-  },
-  {
-    title: "INTEGRATION",
-    items: [
-      { label: "iBRIDGE Integration", icon: ArrowLeftRight },
-      { label: "Reports & Analytics", icon: BarChart3 },
-    ],
-  },
-];
-
 const stats = [
   { label: "Total Sales", value: "₱4.82M", change: "+12.8%", positive: true, icon: TrendingUp },
   { label: "Sales Orders", value: "1,248", change: "+8.4%", positive: true, icon: ShoppingCart },
@@ -56,6 +31,7 @@ const stats = [
 
 function App() {
   const [activePage, setActivePage] = useState("Dashboard");
+  const [lighthouseOpen, setLighthouseOpen] = useState(true);
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -68,24 +44,58 @@ function App() {
       </div>
 
 
-      {menuGroups.map((group) => (
-        <div className="menu-group" key={group.title}>
-          <p className="menu-heading">{group.title}</p>
+      <nav className="sidebar-navigation" aria-label="Main navigation">
+        <button
+          type="button"
+          className={`menu-item standalone-menu-item ${activePage === "Dashboard" ? "active" : ""}`}
+          onClick={() => setActivePage("Dashboard")}
+        >
+          <LayoutDashboard size={19} strokeWidth={1.8} />
+          <span>Dashboard</span>
+        </button>
 
-          {group.items.map((item) => (
-            <div
-              className={`menu-item ${
-                activePage === item.label ? "active" : ""
-              }`}
-              key={item.label}
-              onClick={() => setActivePage(item.label)}
-            >
-              <item.icon size={19} strokeWidth={1.8} />
-              <span>{item.label}</span>
+        <div className={`menu-group lighthouse-group ${lighthouseOpen ? "is-open" : ""}`}>
+          <button
+            type="button"
+            className={`menu-item menu-parent ${["Sales Register", "Odoo Customer Mapping", "Odoo Product Mapping"].includes(activePage) ? "parent-active" : ""}`}
+            aria-expanded={lighthouseOpen}
+            onClick={() => setLighthouseOpen((open) => !open)}
+          >
+            <Landmark size={19} strokeWidth={1.8} />
+            <span>Lighthouse</span>
+            <ChevronDown className="menu-chevron" size={17} />
+          </button>
+
+          {lighthouseOpen && (
+            <div className="submenu">
+              <button
+                type="button"
+                className={`menu-item submenu-item ${activePage === "Sales Register" ? "active" : ""}`}
+                onClick={() => setActivePage("Sales Register")}
+              >
+                <ClipboardList size={19} strokeWidth={1.8} />
+                <span>Sales Register</span>
+              </button>
+              <button
+                type="button"
+                className={`menu-item submenu-item ${activePage === "Odoo Customer Mapping" ? "active" : ""}`}
+                onClick={() => setActivePage("Odoo Customer Mapping")}
+              >
+                <Users size={19} strokeWidth={1.8} />
+                <span>Odoo Customer Mapping</span>
+              </button>
+              <button
+                type="button"
+                className={`menu-item submenu-item ${activePage === "Odoo Product Mapping" ? "active" : ""}`}
+                onClick={() => setActivePage("Odoo Product Mapping")}
+              >
+                <Package size={19} strokeWidth={1.8} />
+                <span>Odoo Product Mapping</span>
+              </button>
             </div>
-          ))}
+          )}
         </div>
-      ))}
+      </nav>
 
 
         <div className="sidebar-bottom">
@@ -225,7 +235,7 @@ function App() {
             <div className="panel integration-panel">
               <div className="panel-header">
                 <div>
-                  <h3>iBRIDGE Integration</h3>
+                  <h3>System Integration</h3>
                   <p>POS-to-Odoo processing overview</p>
                 </div>
                 <span className="status-badge"><span /> Operational</span>
@@ -261,7 +271,7 @@ function App() {
 
               {[
                 { title: "Sales order received", detail: "New customer order recorded", time: "10:42 AM", icon: ShoppingCart },
-                { title: "Data validation completed", detail: "iBRIDGE staging database", time: "10:25 AM", icon: CheckCircle2 },
+                { title: "Data validation completed", detail: "Sales Register staging database", time: "10:25 AM", icon: CheckCircle2 },
                 { title: "Delivery dispatched", detail: "Vehicle assigned for delivery", time: "09:50 AM", icon: Truck },
                 { title: "Odoo import completed", detail: "Sales order successfully imported", time: "09:30 AM", icon: ArrowLeftRight },
               ].map((activity) => (

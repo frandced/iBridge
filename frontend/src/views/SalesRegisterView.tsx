@@ -1,17 +1,15 @@
-
+import "./SalesRegisterView.css";
 import { useRef, useState } from "react";
 import {
   UploadCloud,
   FileSpreadsheet,
   FileCheck,
-  AlertTriangle,
   Download,
   Search,
   ChevronRight,
   RefreshCw,
   CheckCircle2,
   Clock3,
-  X,
   AlertCircle,
   Database,
   PackageCheck,
@@ -19,7 +17,6 @@ import {
 } from "lucide-react";
 
 const API_URL = "http://localhost:3001/api/sales-register";
-
 
 interface DocumentFillDownSummary {
   documentHeadersFound: number;
@@ -37,6 +34,7 @@ interface ProcessingResults {
   excludedItems: SqlRow[];
   blockingLines: SqlRow[];
   odooFile: SqlRow[];
+  workingSalesRegister: SqlRow[];
 }
 
 interface ProcessingLog {
@@ -81,8 +79,8 @@ function SalesRegisterView() {
 const [processingResults, setProcessingResults] =
   useState<ProcessingResults | null>(null);
 
-  const [showUploadConfirmation, setShowUploadConfirmation] =
-    useState(false);
+  const [showSuccessModal, setShowSuccessModal] = useState(false);
+  const [showReviewModal, setShowReviewModal] = useState(false);
   const [resultSearch, setResultSearch] = useState("");
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -92,6 +90,7 @@ const [processingResults, setProcessingResults] =
   { id: "lineValidation", label: "Line Validation" },
   { id: "excludedItems", label: "Excluded Items" },
   { id: "blockingLines", label: "Blocking Lines" },
+  { id: "workingSalesRegister", label: "Working Sales Register" },
   { id: "odooFile", label: "Final Odoo File" },
 ] as const;
 
@@ -113,6 +112,48 @@ const stepProcedures = [
   "dbo.sp_Match_LHSalesRegisterSRV",
   "dbo.sp_GenerateLHSalesRegisterOdooLoad",
 ];
+const canExportOdooFile = Boolean(
+  processingResults && documentPassed && linePassed && processingResults.odooFile.length > 0
+);
+
+const handleExportOdooFile = () => {
+  if (!canExportOdooFile || !processingResults?.odooFile.length) {
+    setShowReviewModal(true);
+    return;
+  }
+
+  const columns = Object.keys(processingResults.odooFile[0]);
+  const escapeXml = (value: unknown) =>
+    String(value ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&apos;");
+
+  const headerRow = `<Row>${columns.map((column) => `<Cell><Data ss:Type="String">${escapeXml(column)}</Data></Cell>`).join("")}</Row>`;
+  const dataRows = processingResults.odooFile.map((row) =>
+    `<Row>${columns.map((column) => {
+      const value = row[column];
+      const isNumber = typeof value === "number" && Number.isFinite(value);
+      return `<Cell><Data ss:Type="${isNumber ? "Number" : "String"}">${escapeXml(value)}</Data></Cell>`;
+    }).join("")}</Row>`
+  ).join("");
+
+  // Excel-compatible SpreadsheetML workbook; no additional package required.
+  const workbook = `<?xml version="1.0"?><?mso-application progid="Excel.Sheet"?>\n<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="Odoo Sales Order Load"><Table>${headerRow}${dataRows}</Table></Worksheet></Workbook>`;
+  const blob = new Blob([workbook], { type: "application/vnd.ms-excel;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  const baseName = (uploadCompleted?.filename || "SalesRegister").replace(/\.csv$/i, "");
+  link.href = url;
+  link.download = `${baseName}_Odoo_Load.xls`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+};
+
 const completedProcedures = uploadCompleted?.processingLog ?? [];
 const isProcessingComplete = Boolean(uploadCompleted?.processingResults);
 const processSteps = [
@@ -124,6 +165,7 @@ const processSteps = [
   { title: "Match Sales Register", detail: "Match records against SRV", done: completedProcedures.some((x) => x.procedure === stepProcedures[3] && x.status === "COMPLETED") },
   { title: "Generate Odoo Load File", detail: "Build final Odoo-ready output", done: completedProcedures.some((x) => x.procedure === stepProcedures[4] && x.status === "COMPLETED") || isProcessingComplete },
 ];
+
 
 
   const handleFile = (file?: File) => {
@@ -151,72 +193,50 @@ const processSteps = [
     handleFile(event.dataTransfer.files[0]);
   };
 
-  // STEP 1: Validate CSV without modifying SQL data.
-  const handleValidateCSV = async () => {
-    if (!selectedFile) return;
+  // One-click process: preview/validate first, then upload and run SQL processing.
+  const handleProcessSalesRegister = async () => {
+    if (!selectedFile || isUploading) return;
 
     setIsUploading(true);
     setFileError("");
     setUploadResult(null);
     setUploadCompleted(null);
+    setProcessingResults(null);
+    setShowSuccessModal(false);
 
     try {
-      const formData = new FormData();
-      formData.append("file", selectedFile);
+      const previewForm = new FormData();
+      previewForm.append("file", selectedFile);
 
-      const response = await fetch(`${API_URL}/preview`, {
+      const previewResponse = await fetch(`${API_URL}/preview`, {
         method: "POST",
-        body: formData,
+        body: previewForm,
       });
+      const previewResult = await previewResponse.json();
 
-      const result = await response.json();
-
-      if (!response.ok || !result.success) {
-        throw new Error(result.message || "CSV validation failed.");
+      if (!previewResponse.ok || !previewResult.success) {
+        throw new Error(previewResult.message || "CSV validation failed. Processing was not started.");
       }
 
-      setUploadResult(result);
-    } catch (error) {
-      setFileError(
-        error instanceof Error
-          ? error.message
-          : "Unable to validate CSV file."
-      );
-    } finally {
-      setIsUploading(false);
-    }
-  };
+      // Validation passed. Continue automatically to the existing upload pipeline.
+      const uploadForm = new FormData();
+      uploadForm.append("file", selectedFile);
+      uploadForm.append("confirmReset", "true");
 
-  // STEP 2: Upload CSV after user confirmation.
-  const handleStartUpload = async () => {
-    if (!selectedFile) return;
-
-    setIsUploading(true);
-    setFileError("");
-    setShowUploadConfirmation(false);
-    setUploadCompleted(null);
-
-    try {
-      const formData = new FormData();
-      formData.append("file", selectedFile);
-      formData.append("confirmReset", "true");
-
-      const response = await fetch(`${API_URL}/upload`, {
+      const uploadResponse = await fetch(`${API_URL}/upload`, {
         method: "POST",
-        body: formData,
+        body: uploadForm,
       });
+      const uploadResultData = await uploadResponse.json();
 
-      const result = await response.json();
-
-      if (!response.ok || !result.success) {
-        throw new Error(result.message || "Sales Register upload failed.");
+      if (!uploadResponse.ok || !uploadResultData.success) {
+        throw new Error(uploadResultData.message || "Sales Register processing failed.");
       }
 
-      setUploadCompleted(result);
-      setProcessingResults(result.processingResults || null);
+      setUploadCompleted(uploadResultData);
+      setProcessingResults(uploadResultData.processingResults || null);
       setActiveResultTab("documentValidation");
-
-      setUploadResult(null);
+      setShowSuccessModal(true);
       setSelectedFile(null);
 
       if (fileInputRef.current) {
@@ -226,7 +246,7 @@ const processSteps = [
       setFileError(
         error instanceof Error
           ? error.message
-          : "Unable to upload Sales Register."
+          : "Unable to validate and process the Sales Register."
       );
     } finally {
       setIsUploading(false);
@@ -235,21 +255,29 @@ const processSteps = [
 
   return (
     <div className="sales-register-page">
-      {/* STRIDE PAGE HEADER */}
+      {/* STRIDE SALES REGISTER PAGE HEADER */}
       <div className="stride-page-hero">
         <div className="stride-hero-copy">
           <div className="page-breadcrumb">
-            Workspace <ChevronRight size={13} /> Sales Management <ChevronRight size={13} /> Sales Register
+            Lighthouse <ChevronRight size={13} /> Sales Register
           </div>
-          <span className="stride-eyebrow">STRIDE · SALES OPERATIONS</span>
+          <span className="stride-eyebrow">SALES OPERATIONS · DATA INTEGRATION</span>
           <h1>Sales Register Processing</h1>
-          <p>Validate Lighthouse sales data, process records, and prepare your Odoo load file.</p>
+          <p>Validate sales data, process records, and prepare your Odoo load file.</p>
         </div>
-        <div className="stride-hero-mark"><PackageCheck size={42} /><span>DATA INTEGRATION</span></div>
+        <div className="stride-hero-mark">
+          <PackageCheck size={34} />
+          <strong>Data Integration</strong>
+          <span>Lighthouse CSV → STRIDE Processing → Odoo ERP</span>
+        </div>
       </div>
 
-      {/* UPLOAD PANEL */}
-      <section className="upload-panel">
+      {/* MAIN WORKSPACE: UPLOAD, VALIDATION, RESULTS + WORKFLOW */}
+      <div className="stride-workspace-grid">
+        <main className="stride-main-column">
+
+      {/* UPLOAD AND VALIDATION */}
+      <section className={`upload-panel stride-upload-panel ${uploadResult ? "is-validated" : ""}`}>
         <input
           ref={fileInputRef}
           type="file"
@@ -258,255 +286,83 @@ const processSteps = [
           onChange={(event) => handleFile(event.target.files?.[0])}
         />
 
-        <div className="upload-heading">
-          <div className="upload-heading-icon">
-            <UploadCloud size={22} />
-          </div>
-
-          <div>
-            <h2>Upload Sales Register</h2>
-            <p>Select a Lighthouse Sales Register file to begin processing.</p>
-          </div>
-        </div>
-
-        <div
-          className={`upload-dropzone ${isDragging ? "dragging" : ""}`}
-          onDragOver={(event) => {
-            event.preventDefault();
-            setIsDragging(true);
-          }}
-          onDragLeave={() => setIsDragging(false)}
-          onDrop={handleDrop}
-        >
-          <div className="excel-icon">
-            <FileSpreadsheet size={30} />
-          </div>
-
-          <h3>Drag and drop your Sales Register here</h3>
-          <p>Or browse files from your computer</p>
-
-          <button
-            className="browse-button"
-            type="button"
-            disabled={isUploading}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            Choose File
-          </button>
-
-          <span className="upload-hint">
-            CSV format only · Maximum 25 MB
-          </span>
-        </div>
-
-        <div className="upload-actions">
-          <div className="selected-file">
-            <div className="file-icon-small">
-              <FileSpreadsheet size={19} />
-            </div>
-
-            <div>
-              <strong>
-                {selectedFile ? selectedFile.name : "No file selected"}
-              </strong>
-
-              <span>
-                {selectedFile
-                  ? `${(selectedFile.size / 1024).toFixed(2)} KB · Ready to validate`
-                  : "Waiting for upload"}
-              </span>
-            </div>
-          </div>
-
-          {uploadResult && (
-            <div className="inline-validation-stats">
-              <div className="inline-validation-stat success">
-                <span>CSV Validation</span>
-                <strong><CheckCircle2 size={14} /> Successful</strong>
-              </div>
-              <div className="inline-validation-stat">
-                <span>Total Rows</span>
-                <strong>{uploadResult.totalRows?.toLocaleString() ?? "—"}</strong>
-              </div>
-              <div className="inline-validation-stat">
-                <span>Total Columns</span>
-                <strong>{uploadResult.totalColumns ?? "—"}</strong>
+        {!uploadResult ? (
+          <>
+            <div className="upload-heading">
+              <div className="upload-heading-icon"><UploadCloud size={21} /></div>
+              <div>
+                <h2>Upload Sales Register</h2>
+                <p>Select a Lighthouse CSV file to begin.</p>
               </div>
             </div>
-          )}
 
-          <button
-            className="process-button"
-            disabled={!selectedFile || isUploading}
-            onClick={handleValidateCSV}
-          >
-            <RefreshCw
-              size={16}
-              className={isUploading ? "spin" : ""}
-            />
-
-            {isUploading ? "Validating..." : "Validate CSV"}
-          </button>
-        </div>
-
-        {fileError && (
-          <p className="upload-error">{fileError}</p>
-        )}
-      </section>
-
-      {/* VALIDATION RESULTS */}
-      {uploadResult && (
-        <>
-          {uploadResult.documentFillDown && (
-  <section className="filldown-panel">
-    <div className="filldown-header">
-      <div>
-        <h3>Document Information Fill-Down</h3>
-        <p>
-          Document-level information automatically carried
-          into blank continuation rows.
-        </p>
-      </div>
-
-      <span className="filldown-status">
-        <CheckCircle2 size={15} />
-        Applied
-      </span>
-    </div>
-
-    <div className="filldown-stats">
-      <div>
-        <span>Document Headers</span>
-        <strong>
-          {uploadResult.documentFillDown.documentHeadersFound}
-        </strong>
-      </div>
-
-      <div>
-        <span>Rows with Document Context</span>
-        <strong>
-          {uploadResult.documentFillDown.rowsWithDocumentContext}
-        </strong>
-      </div>
-
-      <div>
-        <span>Values Filled</span>
-        <strong>
-          {uploadResult.documentFillDown.totalValuesFilled}
-        </strong>
-      </div>
-
-      <div>
-        <span>Rows without Context</span>
-        <strong>
-          {uploadResult.documentFillDown.rowsWithoutDocumentContext}
-        </strong>
-      </div>
-    </div>
-
-    <div className="filldown-table">
-      <h4>Field-Level Fill-Down Details</h4>
-
-      {[
-        "Order No",
-        "Order Date",
-        "Settlement Date And Time",
-        "Document Number",
-        "Document Date",
-        "LoadOut No",
-        "LoadOut Status",
-      ].map((field) => (
-        <div className="filldown-row" key={field}>
-          <span>{field}</span>
-          <strong>
-            {(
-              uploadResult.documentFillDown?.filledCounts[field] ?? 0
-            ).toLocaleString()}
-          </strong>
-        </div>
-      ))}
-    </div>
-  </section>
-)}
-
-
-<section className="import-analysis-panel">
-  <div className="import-analysis-heading">
-    <div>
-      <h3>Import Row Analysis</h3>
-      <p>
-        Review valid sales records and excluded empty rows
-        before importing into SQL Server.
-      </p>
-    </div>
-
-    <span className="import-analysis-badge">
-      <CheckCircle2 size={15} />
-      Analyzed
-    </span>
-  </div>
-
-  <div className="import-analysis-grid">
-    <div className="import-analysis-card">
-      <span>Original CSV Rows</span>
-      <strong>
-        {uploadResult.sourceRows?.toLocaleString() ?? "—"}
-      </strong>
-      <small>Records detected in source file</small>
-    </div>
-
-    <div className="import-analysis-card valid">
-      <span>Valid Sales Rows</span>
-      <strong>
-        {uploadResult.validRows?.toLocaleString() ?? "—"}
-      </strong>
-      <small>Records prepared for SQL import</small>
-    </div>
-
-    <div className="import-analysis-card excluded">
-      <span>Empty Rows Excluded</span>
-      <strong>
-        {uploadResult.excludedEmptyRows?.toLocaleString() ?? "—"}
-      </strong>
-      <small>All six detail fields are blank</small>
-    </div>
-
-    <div className="import-analysis-card">
-      <span>Rows Imported into SQL</span>
-      <strong>Pending</strong>
-      <small>Waiting for upload confirmation</small>
-    </div>
-  </div>
-
-  <div className="import-analysis-note">
-    <CheckCircle2 size={17} />
-    <p>
-      Only completely empty sales-detail rows are excluded.
-      Valid zero-value transactions are retained.
-    </p>
-  </div>
-</section>
-
-          <section className="upload-confirmation-panel">
-            <div>
-              <h3>Ready to start a new processing run?</h3>
-
-              <p>
-                {uploadResult.totalRows?.toLocaleString()} records
-                passed CSV validation. No database changes have been made yet.
-              </p>
-            </div>
-
-            <button
-              className="process-button"
-              disabled={isUploading}
-              onClick={() => setShowUploadConfirmation(true)}
+            <div
+              className={`upload-dropzone ${isDragging ? "dragging" : ""}`}
+              onDragOver={(event) => { event.preventDefault(); setIsDragging(true); }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={handleDrop}
             >
-              Start New Processing Run
-            </button>
-          </section>
-        </>
-      )}
+              <div className="excel-icon"><FileSpreadsheet size={27} /></div>
+              <h3>Drop your Sales Register file here</h3>
+              <p>or choose a CSV file from your computer</p>
+              <button className="browse-button" type="button" disabled={isUploading} onClick={() => fileInputRef.current?.click()}>
+                Browse files
+              </button>
+              <span className="upload-hint">CSV format · Maximum 25 MB</span>
+            </div>
+
+            {selectedFile && (
+              <div className="upload-selected-row">
+                <div className="file-icon-small"><FileSpreadsheet size={18} /></div>
+                <div className="selected-file-copy">
+                  <strong>{selectedFile.name}</strong>
+                  <span>{(selectedFile.size / 1024).toFixed(2)} KB · Ready to validate</span>
+                </div>
+                <button className="text-action" type="button" onClick={() => fileInputRef.current?.click()} disabled={isUploading}>Change file</button>
+                <button className="process-button" disabled={isUploading} onClick={handleProcessSalesRegister}>
+                  <RefreshCw size={15} className={isUploading ? "spin" : ""} />
+                  {isUploading ? "Validating & Processing..." : "Process Sales Register"}
+                </button>
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="validated-file-layout">
+            <div className="validated-file-topline">
+              <div className="validated-file-identity">
+                <div className="file-icon-small"><FileCheck size={19} /></div>
+                <div className="selected-file-copy">
+                  <strong>{selectedFile?.name ?? uploadResult.filename ?? "Sales Register CSV"}</strong>
+                  <span>{selectedFile ? `${(selectedFile.size / 1024).toFixed(2)} KB` : "CSV file"} · Validation complete</span>
+                </div>
+              </div>
+              <button className="text-action" type="button" onClick={() => fileInputRef.current?.click()} disabled={isUploading}>Replace file</button>
+            </div>
+
+            <div className="validation-compact-summary">
+              <div className="validation-compact-status">
+                <span className="compact-status-icon"><CheckCircle2 size={17} /></span>
+                <div><strong>File validation successful</strong><span>Required columns and file structure are valid</span></div>
+              </div>
+              <div className="validation-compact-metric"><strong>{uploadResult.totalRows?.toLocaleString() ?? "—"}</strong><span>Total rows</span></div>
+              <div className="validation-compact-metric"><strong>{uploadResult.totalColumns ?? "—"}</strong><span>Columns detected</span></div>
+              <div className="validation-compact-metric"><strong>{uploadResult.validRows?.toLocaleString() ?? uploadResult.sourceRows?.toLocaleString() ?? "—"}</strong><span>Valid sales rows</span></div>
+            </div>
+
+            <div className="validated-file-footer">
+              <span><CheckCircle2 size={15} /> No database changes have been made yet.</span>
+              <button className="process-button" disabled={isUploading} onClick={handleProcessSalesRegister}>
+                Continue to Processing <ChevronRight size={16} />
+              </button>
+            </div>
+            {uploadResult.documentFillDown && uploadResult.documentFillDown.totalValuesFilled > 0 && (
+              <p className="compact-filldown-note"><CheckCircle2 size={14} /> Document details were carried into {uploadResult.documentFillDown.rowsWithDocumentContext.toLocaleString()} rows.</p>
+            )}
+          </div>
+        )}
+
+        {fileError && <p className="upload-error">{fileError}</p>}
+      </section>
 
       {/* UPLOAD SUCCESS */}
       {uploadCompleted && (
@@ -514,19 +370,16 @@ const processSteps = [
           <CheckCircle2 size={22} />
 
           <div>
-            <strong>Sales Register uploaded successfully!</strong>
+            <strong>Sales Register processing completed</strong>
 
             <p>
-              {uploadCompleted.importedRows?.toLocaleString()} records
-              inserted.
+              Review the Validation Overview below to check whether the documents and sales lines passed validation or require attention.
             </p>
           </div>
         </div>
       )}
 
-      {/* VALIDATION STATUS + RESULTS WORKSPACE */}
-      <div className="stride-workspace-grid">
-        <main className="stride-main-column">
+      {/* VALIDATION STATUS + RESULTS */}
           <section className="validation-status-section">
             <div className="section-heading">
               <div>
@@ -559,8 +412,13 @@ const processSteps = [
 
           <section className="results-panel stride-results-panel">
             <div className="results-heading">
-              <div><h2>Processing Results</h2><p>Review validation details and inspect the final Odoo records.</p></div>
-              <button className="secondary-button" disabled={!processingResults?.odooFile.length}>
+              <div><h2>Processing Results</h2><p>Review validation details, all working sales lines, and the final Odoo records.</p></div>
+              <button
+                className="secondary-button"
+                onClick={handleExportOdooFile}
+                disabled={!processingResults}
+                title={canExportOdooFile ? "Export the validated Odoo file" : "Review validation results before exporting"}
+              >
                 <Download size={16} /> Export Odoo File
               </button>
             </div>
@@ -577,81 +435,81 @@ const processSteps = [
             {filteredResultRows.length > 0 ? (
               <div className="results-table-wrapper"><table className="results-table"><thead><tr>{Object.keys(filteredResultRows[0]).map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>{filteredResultRows.map((row, rowIndex) => <tr key={rowIndex}>{Object.keys(filteredResultRows[0]).map((column) => <td key={column}>{row[column] == null ? "—" : typeof row[column] === "object" ? JSON.stringify(row[column]) : String(row[column])}</td>)}</tr>)}</tbody></table></div>
             ) : (
-              <div className="empty-results"><div className="empty-results-icon"><FileCheck size={29} /></div><h3>{processingResults ? "No records found" : "No processing results yet"}</h3><p>{processingResults ? "There are no matching records in this result set." : "Upload a Sales Register and run the validation process. Your five SQL result sets will appear here."}</p></div>
+              <div className="empty-results"><div className="empty-results-icon"><FileCheck size={29} /></div><h3>{processingResults ? "No records found" : "No processing results yet"}</h3><p>{processingResults ? "There are no matching records in this result set." : "Upload a Sales Register and run the validation process. Your processing results and working sales register will appear here."}</p></div>
             )}
             <div className="results-footer"><span>Showing {filteredResultRows.length.toLocaleString()} of {currentResultRows.length.toLocaleString()} records</span><div className="pagination"><button disabled>Previous</button><button disabled>Next</button></div></div>
           </section>
         </main>
 
-        <aside className="stride-process-card">
+        <aside className="stride-workflow-column">
+          <div className="stride-integration-card">
+            <div className="stride-integration-icon"><PackageCheck size={25} /></div>
+            <div><strong>Data Integration</strong><span>Lighthouse CSV → STRIDE Processing → Odoo ERP</span></div>
+          </div>
+          <section className="stride-process-card">
           <div className="stride-process-card-header"><div><span className="stride-eyebrow">WORKFLOW MONITOR</span><h2>7-Step Process</h2><p>Live status of the Sales Register pipeline.</p></div><div className={`workflow-state ${isProcessingComplete ? "complete" : "waiting"}`}>{isProcessingComplete ? <CheckCircle2 size={17} /> : <Clock3 size={17} />}</div></div>
           <div className="workflow-progress"><div className="workflow-progress-label"><strong>{processSteps.filter((step) => step.done).length} of 7 completed</strong><span>{Math.round((processSteps.filter((step) => step.done).length / 7) * 100)}%</span></div><div className="workflow-progress-track"><div style={{ width: `${(processSteps.filter((step) => step.done).length / 7) * 100}%` }} /></div></div>
           <ol className="stride-step-list">{processSteps.map((step, index) => <li className={step.done ? "done" : "pending"} key={step.title}><div className="stride-step-marker">{step.done ? <CheckCircle2 size={17} /> : <span>{index + 1}</span>}</div><div className="stride-step-copy"><strong>{step.title}</strong><span>{step.detail}</span></div><span className="stride-step-status">{step.done ? "Completed" : "Pending"}</span></li>)}</ol>
           <div className="workflow-engine-note"><Database size={16} /><span>Powered by the existing SQL validation engine</span></div>
+          </section>
         </aside>
       </div>
 
-      {/* CONFIRMATION MODAL */}
-      {showUploadConfirmation && (
-        <div className="confirmation-overlay">
+      {/* SUCCESS POPUP */}
+      {showSuccessModal && uploadCompleted && (
+        <div className="confirmation-overlay" role="presentation">
           <div
-            className="confirmation-modal"
+            className="success-modal"
             role="dialog"
             aria-modal="true"
-            aria-labelledby="upload-confirmation-title"
+            aria-labelledby="sales-register-success-title"
           >
-            <div className="confirmation-icon">
-              <AlertTriangle size={28} />
+            <div className="success-modal-icon">
+              <CheckCircle2 size={34} />
             </div>
-
+            <h2 id="sales-register-success-title">Sales Register processing completed</h2>
+            <p>
+              The file was uploaded and the processing pipeline has finished. Please review the validation results below.
+              Any section marked <strong>Review required</strong> needs attention before the Sales Register can proceed.
+            </p>
+            <div className="success-modal-details">
+              <div>
+                <span>File</span>
+                <strong>{uploadCompleted.filename || "Sales Register CSV"}</strong>
+              </div>
+              <div>
+                <span>Imported records</span>
+                <strong>{uploadCompleted.importedRows?.toLocaleString() ?? "—"}</strong>
+              </div>
+              {uploadCompleted.destination && (
+                <div>
+                  <span>Destination</span>
+                  <strong>{uploadCompleted.destination}</strong>
+                </div>
+              )}
+            </div>
             <button
               type="button"
-              className="confirmation-close"
-              onClick={() => setShowUploadConfirmation(false)}
-              disabled={isUploading}
-              aria-label="Close confirmation"
+              className="process-button"
+              onClick={() => setShowSuccessModal(false)}
             >
-              <X size={18} />
+              Done
             </button>
+          </div>
+        </div>
+      )}
 
-            <h2 id="upload-confirmation-title">
-              Start a New Processing Run?
-            </h2>
-
-            <p>
-              This operation will clear the existing Sales Register
-              staging and working tables before importing the selected CSV.
-            </p>
-
-            <p className="confirmation-warning">
-              Existing processing data will be replaced if the
-              transaction commits successfully.
-            </p>
-
-            <div className="confirmation-actions">
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={() => setShowUploadConfirmation(false)}
-                disabled={isUploading}
-              >
-                Cancel
-              </button>
-
-              <button
-                type="button"
-                className="process-button"
-                onClick={handleStartUpload}
-                disabled={isUploading}
-              >
-                <RefreshCw
-                  size={16}
-                  className={isUploading ? "spin" : ""}
-                />
-
-                {isUploading ? "Uploading..." : "Confirm & Upload"}
-              </button>
+      {showReviewModal && (
+        <div className="confirmation-overlay" role="presentation">
+          <div className="success-modal" role="dialog" aria-modal="true" aria-labelledby="sales-register-review-title">
+            <div className="success-modal-icon" style={{ color: "#d69e00" }}>
+              <AlertCircle size={34} />
             </div>
+            <h2 id="sales-register-review-title">Review required</h2>
+            <p>Please resolve the validation issues before exporting the Odoo file.</p>
+            <button type="button" className="process-button" onClick={() => setShowReviewModal(false)}>
+              Review Results
+            </button>
           </div>
         </div>
       )}
