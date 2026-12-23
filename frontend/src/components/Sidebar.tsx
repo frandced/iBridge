@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { NavLink } from 'react-router-dom'
+import ibridgeLogo from "../assets/ibridge-logo.png";
 import {
   LayoutDashboard,
   ChevronDown,
